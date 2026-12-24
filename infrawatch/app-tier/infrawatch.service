@@ -1,0 +1,29 @@
+# /etc/systemd/system/infrawatch.service
+#
+# systemd plays the role PM2 played in the Node.js project: it starts the app at boot,
+# restarts it if it crashes, and collects its logs (view them with: journalctl -u infrawatch -f).
+#
+# One gunicorn worker + 8 threads on purpose: the metric collector is a background thread inside
+# the worker, so a single worker means exactly one collector per VM (no duplicate samples).
+
+[Unit]
+Description=InfraWatch app tier (Flask + gunicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=infrawatch
+Group=infrawatch
+WorkingDirectory=/opt/infrawatch/app-tier
+EnvironmentFile=/etc/infrawatch.env
+ExecStart=/opt/infrawatch/venv/bin/gunicorn --workers 1 --threads 8 --bind 0.0.0.0:4000 --access-logfile - app:app
+Restart=always
+RestartSec=3
+
+# Basic hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

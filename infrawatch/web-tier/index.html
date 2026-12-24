@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>InfraWatch — Fleet Monitor</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◈</span>
+      <span class="name">InfraWatch</span>
+      <span class="sub">fleet monitor</span>
+    </div>
+    <div class="route" id="route" title="Which servers answered your most recent request">
+      <span class="chip">web <b id="webNode">—</b></span>
+      <span class="arrow">→</span>
+      <span class="chip">app <b id="appNode">—</b></span>
+    </div>
+    <div class="tools">
+      <label class="sr" for="range">Chart range</label>
+      <select id="range">
+        <option value="15">Last 15 min</option>
+        <option value="60" selected>Last 1 hour</option>
+        <option value="360">Last 6 hours</option>
+        <option value="1440">Last 24 hours</option>
+      </select>
+      <span class="live" id="live">● live</span>
+    </div>
+  </header>
+
+  <div id="banner" class="banner hidden" role="alert"></div>
+
+  <main>
+    <section class="kpis" aria-label="Summary">
+      <div class="kpi"><span class="label">Servers online</span><span class="value" id="kHosts">—</span></div>
+      <div class="kpi"><span class="label">Average CPU</span><span class="value" id="kCpu">—</span></div>
+      <div class="kpi"><span class="label">Average memory</span><span class="value" id="kMem">—</span></div>
+      <div class="kpi"><span class="label">Open alerts</span><span class="value" id="kAlerts">—</span></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Fleet</h2><span class="hint">click a server to inspect it</span></div>
+      <div class="scroll">
+        <table class="table" id="fleet">
+          <thead>
+            <tr><th>Server</th><th>Zone</th><th>IP</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Load</th><th>Uptime</th><th>Last seen</th></tr>
+          </thead>
+          <tbody id="fleetBody"><tr><td colspan="9" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="grid2">
+      <div class="card">
+        <div class="card-head"><h2>CPU &amp; memory</h2><span class="hint" id="chartHost">—</span></div>
+        <div class="chart"><canvas id="chartA"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Disk &amp; load average</h2><span class="hint" id="chartHost2">—</span></div>
+        <div class="chart"><canvas id="chartB"></canvas></div>
+      </div>
+    </section>
+
+    <section class="grid2">
+      <div class="card">
+        <div class="card-head"><h2>Top processes</h2><span class="hint" id="procHost">—</span></div>
+        <div class="scroll">
+          <table class="table compact">
+            <thead><tr><th>PID</th><th>Process</th><th>User</th><th class="num">CPU %</th><th class="num">Mem %</th></tr></thead>
+            <tbody id="procBody"><tr><td colspan="5" class="empty">Select a server</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Open alerts</h2>
+          <button class="btn ghost" id="ackAll" type="button">Acknowledge all</button>
+        </div>
+        <ul class="alerts" id="alertList"><li class="empty">No open alerts</li></ul>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Alert rules</h2><span class="hint">evaluated by every server each cycle</span></div>
+      <div class="scroll">
+        <table class="table compact">
+          <thead><tr><th>Name</th><th>Condition</th><th>Severity</th><th>Enabled</th><th></th></tr></thead>
+          <tbody id="ruleBody"></tbody>
+        </table>
+      </div>
+      <form class="rule-form" id="ruleForm">
+        <input id="rName" placeholder="Rule name" maxlength="100" required>
+        <select id="rMetric">
+          <option value="cpu_percent">CPU %</option>
+          <option value="mem_percent">Memory %</option>
+          <option value="disk_percent">Disk %</option>
+          <option value="load_1">Load avg (1m)</option>
+        </select>
+        <select id="rOp"><option value="&gt;">above</option><option value="&lt;">below</option></select>
+        <input id="rThreshold" type="number" step="any" placeholder="Threshold" required>
+        <select id="rSeverity">
+          <option value="info">info</option>
+          <option value="warning" selected>warning</option>
+          <option value="critical">critical</option>
+        </select>
+        <button class="btn" type="submit">Add rule</button>
+      </form>
+    </section>
+  </main>
+
+  <footer>
+    InfraWatch · Flask + MySQL + NGINX on Azure · each server reports itself every 15 s · times shown in your local zone
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>

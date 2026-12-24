@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>InfraWatch architecture</title>
+<style>
+  html,body{margin:0;padding:0;background:#090C15;overflow:hidden}
+  svg{display:block;width:1920px;height:1080px}
+  text{font-family:"Inter","Segoe UI",Helvetica,Arial,sans-serif;fill:#E6EAF2}
+  .mono{font-family:"DejaVu Sans Mono","JetBrains Mono",Consolas,monospace}
+  .muted{fill:#8A94A8}
+</style>
+</head>
+<body>
+<svg id="s" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <radialGradient id="bgg" cx="50%" cy="35%" r="75%">
+      <stop offset="0" stop-color="#101830"/><stop offset="1" stop-color="#090C15"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bgg)"/>
+  <g id="root"></g>
+</svg>
+<script>
+(function(){
+const NS="http://www.w3.org/2000/svg";
+const C={blue:"#5B9DFF",green:"#4ADE80",orange:"#FB923C",red:"#F87171",cyan:"#22D3EE",
+  purple:"#A78BFA",teal:"#2DD4BF",amber:"#FBBF24",sky:"#38BDF8",grey:"#CBD5E1",
+  line:"#27314A",panel:"#0F1624",panel2:"#121A2B"};
+const root=document.getElementById("root");
+function el(tag,attrs,parent,text){
+  const e=document.createElementNS(NS,tag);
+  for(const k in attrs)e.setAttribute(k,attrs[k]);
+  if(text!==undefined)e.textContent=text;
+  (parent||root).appendChild(e);return e;
+}
+const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const ease=x=>x<.5?2*x*x:1-Math.pow(-2*x+2,2)/2;
+
+/* ------------------------------------------------------------ nodes --- */
+const nodes={};      // id -> {g, glow, appear}
+function appearGroup(id,appear){
+  const g=el("g",{});
+  nodes[id]={g,appear,glowEls:[]};
+  return g;
+}
+function box(id,x,y,w,h,color,title,sub,appear,opts={}){
+  const g=appearGroup(id,appear);
+  const glow=el("rect",{x:x-4,y:y-4,width:w+8,height:h+8,rx:18,fill:"none",stroke:color,"stroke-width":3,opacity:0,filter:"url(#glow)"},g);
+  nodes[id].glowEls.push(glow);
+  el("rect",{x,y,width:w,height:h,rx:14,fill:opts.fill||C.panel2,stroke:color,"stroke-width":2,"stroke-dasharray":opts.dash||""},g);
+  el("text",{x:x+w/2,y:y+h/2-(sub?4:-8),"text-anchor":"middle","font-size":opts.fs||22,"font-weight":700},g,title);
+  if(sub)el("text",{x:x+w/2,y:y+h/2+22,"text-anchor":"middle","font-size":opts.subfs||15,class:"mono muted"},g,sub);
+  return g;
+}
+
+/* VNet + subnets drawn first (below connectors) */
+const gVnet=appearGroup("vnet",1.0);
+el("rect",{x:560,y:170,width:1160,height:700,rx:22,fill:"rgba(45,212,191,0.035)",stroke:C.teal,"stroke-width":2,"stroke-dasharray":"12 9"},gVnet);
+el("text",{x:584,y:204,"font-size":20,"font-weight":600,fill:C.teal,class:"mono",style:"fill:#2DD4BF"},gVnet,"VNet 10.0.0.0/16");
+
+function subnet(id,x,y,w,h,name,cidr,nsg,appear){
+  const g=appearGroup(id,appear);
+  el("rect",{x,y,width:w,height:h,rx:16,fill:"rgba(255,255,255,0.022)",stroke:"#2D3853","stroke-width":2},g);
+  el("text",{x:x+18,y:y+32,"font-size":18,class:"mono muted"},g,name+" · "+cidr);
+  // NSG chip
+  el("rect",{x:x+18,y:y+46,width:128,height:28,rx:14,fill:"#0b2a4a",stroke:C.sky,"stroke-width":1.5},g);
+  const sh=el("g",{transform:`translate(${x+36},${y+60}) scale(0.62)`},g);
+  el("path",{d:"M0,-13 L11,-8 V2 C11,9 5,13 0,15 C-5,13 -11,9 -11,2 V-8 Z",fill:C.sky},sh);
+  el("text",{x:x+52,y:y+66,"font-size":15,"font-weight":600,class:"mono",style:"fill:#BAE6FD"},g,nsg);
+}
+subnet("snetWeb",590,215,300,560,"snet-web","10.0.0.0/24","nsg-web",1.3);
+subnet("snetApp",930,215,420,560,"snet-app","10.0.10.0/24","nsg-app",1.5);
+subnet("snetDb",1390,215,300,560,"snet-db","10.0.20.0/24","nsg-db",1.7);
+
+/* connectors (static, dim) */
+const L={ // polylines
+  uIgw:[[170,470],[215,470]],
+  igwLb:[[385,470],[410,470]],
+  lbWeb1:[[540,470],[590,470],[640,350]],
+  lbWeb2:[[540,470],[590,470],[640,570]],
+  web1Ilb:[[840,350],[910,470],[930,470],[950,470]],
+  web2Ilb:[[840,570],[910,470]],
+  ilbApp1:[[1080,470],[1120,470],[1160,350]],
+  ilbApp2:[[1080,470],[1120,470],[1160,570]],
+  app1Db:[[1330,350],[1360,470],[1390,470],[1450,470]],
+  app2Db:[[1330,570],[1360,470]]
+};
+const gLines=appearGroup("lines",2.0);
+for(const k in L){
+  el("polyline",{points:L[k].map(p=>p.join(",")).join(" "),fill:"none",stroke:C.line,"stroke-width":2.5,"stroke-linejoin":"round"},gLines);
+}
+
+/* nodes */
+box("users",40,430,130,80,C.grey,"Users","browser",0.2);
+// Internet gateway
+(function(){
+  box("igw",215,430,170,80,C.sky,"Internet Gateway","built in",0.6,{fs:17,dash:"6 5"});
+})();
+box("publb",410,420,130,100,C.teal,"Public LB","Public IP :80",0.9,{fs:21,subfs:14});
+box("web1",640,300,200,100,C.purple,"Web VM 1","NGINX · Zone 1",1.9);
+box("web2",640,520,200,100,C.purple,"Web VM 2","NGINX · Zone 2",2.0);
+box("ilb",950,420,130,100,C.teal,"Internal LB","10.0.10.10 :80",2.3,{fs:21,subfs:14});
+box("app1",1160,300,170,100,C.purple,"App VM 1","Flask · Zone 1",2.5);
+box("app2",1160,520,170,100,C.purple,"App VM 2","Flask · Zone 2",2.6);
+box("mysql",1450,415,200,110,C.amber,"MySQL Flexible","private · TLS · :3306",2.9,{fs:21,subfs:14});
+box("nat",880,795,240,56,C.teal,"NAT Gateway","outbound only",3.3,{fs:18});
+box("bastion",600,795,240,56,C.cyan,"Azure Bastion","AzureBastionSubnet",3.4,{fs:18});
+box("admin",40,795,210,56,C.cyan,"You (admin)","Azure portal",3.5,{fs:18});
+box("inet2",1760,795,140,56,C.sky,"Internet","apt · git",3.6,{fs:18,dash:"6 5"});
+// NAT attach lines
+(function(){
+  const g=appearGroup("natlines",3.4);
+  el("polyline",{points:"930,795 840,775",fill:"none",stroke:C.teal,"stroke-width":2,"stroke-dasharray":"5 5"},g);
+  el("polyline",{points:"1080,795 1150,775",fill:"none",stroke:C.teal,"stroke-width":2,"stroke-dasharray":"5 5"},g);
+})();
+
+/* NSG gates */
+const gates={
+  web:{x:590,y:470,appear:1.4,list:[]},
+  app:{x:930,y:470,appear:1.6,list:[]},
+  db :{x:1390,y:470,appear:1.8,list:[]}
+};
+for(const k in gates){
+  const g=gates[k];
+  g.g=appearGroup("gate_"+k,g.appear);
+  g.halo=el("circle",{cx:g.x,cy:g.y,r:30,fill:"none",stroke:C.green,"stroke-width":4,opacity:0,filter:"url(#glow)"},g.g);
+  const sh=el("g",{transform:`translate(${g.x},${g.y}) scale(1.25)`},g.g);
+  g.shape=sh;
+  el("path",{d:"M0,-13 L11,-8 V2 C11,9 5,13 0,15 C-5,13 -11,9 -11,2 V-8 Z",fill:"#0b2a4a",stroke:C.sky,"stroke-width":2},sh);
+  el("path",{d:"M-4,2 L-1,5 L5,-4",fill:"none",stroke:C.sky,"stroke-width":2,"stroke-linecap":"round"},sh);
+}
+
+/* red demo path (dashed) */
+const DEMO=[[840,570],[880,700],[1370,700],[1370,470],[1390,470]];
+const gDemo=appearGroup("demoPath",0);
+el("polyline",{points:DEMO.map(p=>p.join(",")).join(" "),fill:"none",stroke:C.red,"stroke-width":2.5,"stroke-dasharray":"8 7",opacity:.55},gDemo);
+
+/* ------------------------------------------------------- NSG panel --- */
+const panel=el("g",{});
+el("rect",{x:40,y:560,width:480,height:215,rx:16,fill:C.panel,stroke:C.sky,"stroke-width":1.5},panel);
+const pTitle=el("text",{x:62,y:595,"font-size":20,"font-weight":700,class:"mono",style:"fill:#BAE6FD"},panel,"");
+const pSub=el("text",{x:62,y:618,"font-size":14,class:"mono muted"},panel,"inbound rules");
+const pRows=[];
+for(let i=0;i<4;i++){
+  const r=el("g",{},panel);
+  const bg=el("rect",{x:52,y:630+i*34,width:456,height:30,rx:8,fill:"none",stroke:"none"},r);
+  const ic=el("text",{x:66,y:652+i*34,"font-size":18,"font-weight":800},r,"");
+  const tx=el("text",{x:94,y:652+i*34,"font-size":16,class:"mono"},r,"");
+  pRows.push({bg,ic,tx});
+}
+const NSG={
+  web:{title:"nsg-web  →  snet-web",rows:[["ok","Allow  TCP 80    ← Internet"],["ok","Allow  probe  ← AzureLoadBalancer"],["ok","Allow  TCP 22    ← Bastion"],["no","Deny   everything else"]]},
+  app:{title:"nsg-app  →  snet-app",rows:[["ok","Allow  TCP 4000  ← snet-web"],["ok","Allow  probe  ← AzureLoadBalancer"],["ok","Allow  TCP 22    ← Bastion"],["no","Deny   everything else"]]},
+  db :{title:"nsg-db  →  snet-db",rows:[["ok","Allow  TCP 3306  ← snet-app"],["no","Deny   everything else"],["",""],["",""]]}
+};
+
+/* ---------------------------------------------------------- packets --- */
+function polyInfo(path){
+  const cum=[0];let tot=0;
+  for(let i=1;i<path.length;i++){tot+=Math.hypot(path[i][0]-path[i-1][0],path[i][1]-path[i-1][1]);cum.push(tot);}
+  return {cum,tot};
+}
+function posAt(path,info,p){
+  const d=clamp(p)*info.tot;
+  for(let i=1;i<path.length;i++){
+    if(d<=info.cum[i]+1e-6){
+      const seg=info.cum[i]-info.cum[i-1]||1;
+      const f=(d-info.cum[i-1])/seg;
+      return [path[i-1][0]+(path[i][0]-path[i-1][0])*f,path[i-1][1]+(path[i][1]-path[i-1][1])*f];
+    }
+  }
+  return path[path.length-1];
+}
+const rev=a=>a.slice().reverse();
+const join=(...ps)=>{const out=[];ps.forEach(p=>p.forEach((pt,i)=>{if(out.length&&i===0&&out[out.length-1][0]===pt[0]&&out[out.length-1][1]===pt[1])return;out.push(pt);}));return out;};
+
+const P=[]; // packets
+function pk(o){
+  o.info=polyInfo(o.path);
+  o.g=el("g",{opacity:0});
+  el("circle",{r:13,fill:o.color,opacity:.28,filter:"url(#soft)"},o.g);
+  o.dot=el("circle",{r:7.5,fill:o.color,stroke:"#fff","stroke-width":1.5},o.g);
+  const w=o.label.length*8.6+20;
+  o.lab=el("g",{},o.g);
+  el("rect",{x:-w/2,y:-46,width:w,height:24,rx:12,fill:"#0B1020",stroke:o.color,"stroke-width":1.4},o.lab);
+  el("text",{x:0,y:-29,"text-anchor":"middle","font-size":14,"font-weight":600,class:"mono",style:"fill:"+o.color},o.lab,o.label);
+  if(o.gate!==undefined){
+    const gp=o.info.cum[o.gate.v]/o.info.tot;
+    o.gateT=o.t0+gp*(o.t1-o.t0);
+    gates[o.gate.id].list.push({t:o.gateT,color:o.blocked?C.red:C.green,blocked:!!o.blocked});
+  }
+  P.push(o);return o;
+}
+
+/* Stage 1 */
+pk({path:[[170,470],[540,470]],t0:5.2,t1:8.2,color:C.blue,label:"GET / :80"});
+/* Stage 2 */
+pk({path:L.lbWeb1,t0:13.0,t1:15.0,color:C.blue,label:"TCP 80 ✔",gate:{id:"web",v:1}});
+pk({path:L.lbWeb2,t0:16.0,t1:18.0,color:C.teal,label:"probe /health ✔",gate:{id:"web",v:1}});
+/* Stage 3 */
+pk({path:L.web1Ilb,t0:20.9,t1:23.0,color:C.blue,label:"/api/fleet :80",gate:{id:"app",v:2}});
+pk({path:L.ilbApp2,t0:23.4,t1:25.2,color:C.blue,label:":4000"});
+/* Stage 4 */
+const toDb2=join(L.ilbApp2,[[1330,570]]); // placeholder path: ILB->app2 (already shown)
+pk({path:join([[1330,570]],[[1360,470],[1390,470],[1450,470]]),t0:29.0,t1:31.0,color:C.blue,label:"SELECT :3306 ✔",gate:{id:"db",v:2}});
+/* Stage 5 : answer back */
+const BACK=[[1450,470],[1360,470],[1330,570],[1160,570],[1120,470],[1080,470],[950,470],[910,470],[840,350],[640,350],[590,470],[540,470],[170,470]];
+pk({path:BACK,t0:36.6,t1:43.2,color:C.green,label:"JSON · 200 OK"});
+/* Stage 6 : metrics write */
+pk({path:L.app1Db,t0:44.8,t1:46.6,color:C.orange,label:"INSERT metrics",gate:{id:"db",v:2}});
+pk({path:join([[1330,570]],[[1360,470],[1390,470],[1450,470]]),t0:46.0,t1:47.8,color:C.orange,label:"INSERT metrics",gate:{id:"db",v:2}});
+pk({path:L.app1Db,t0:48.6,t1:50.4,color:C.orange,label:"every 15 s",gate:{id:"db",v:2}});
+pk({path:join([[1330,570]],[[1360,470],[1390,470],[1450,470]]),t0:49.8,t1:51.6,color:C.orange,label:"every 15 s",gate:{id:"db",v:2}});
+/* Stage 7 : denied */
+pk({path:[[170,470],[540,470],[590,470]],t0:53.0,t1:55.4,color:C.red,label:"tcp :3306",blocked:true,gate:{id:"web",v:2},stopAtEnd:true});
+pk({path:DEMO,t0:56.4,t1:59.8,color:C.red,label:"web → :3306",blocked:true,gate:{id:"db",v:4},stopAtEnd:true});
+/* Stage 8 : admin + NAT */
+pk({path:[[250,823],[600,823]],t0:63.0,t1:64.8,color:C.cyan,label:"HTTPS 443"});
+pk({path:[[720,795],[720,620]],t0:65.2,t1:66.6,color:C.cyan,label:"SSH :22"});
+pk({path:[[720,795],[720,750],[1245,750],[1245,620]],t0:65.6,t1:68.0,color:C.cyan,label:"SSH :22"});
+pk({path:[[1245,620],[1245,750],[1120,823],[1760,823]],t0:68.3,t1:71.4,color:C.grey,label:"apt / git"});
+
+/* DENIED stamps */
+const stamps=[];
+function stamp(x,y,t0){
+  const g=el("g",{opacity:0});
+  el("circle",{cx:x,cy:y,r:26,fill:"#2a0d12",stroke:C.red,"stroke-width":3,filter:"url(#glow)"},g);
+  el("path",{d:`M${x-10},${y-10} L${x+10},${y+10} M${x+10},${y-10} L${x-10},${y+10}`,stroke:C.red,"stroke-width":5,"stroke-linecap":"round"},g);
+  const w=118;
+  el("rect",{x:x-w/2,y:y+34,width:w,height:26,rx:13,fill:"#2a0d12",stroke:C.red,"stroke-width":1.5},g);
+  el("text",{x:x,y:y+52,"text-anchor":"middle","font-size":14,"font-weight":800,class:"mono",style:"fill:#FCA5A5"},g,"✖ DENIED");
+  stamps.push({g,t0});
+}
+stamp(590,470,55.4);
+stamp(1390,470,59.8);
+
+/* ----------------------------------------------------------- header --- */
+const hdr=el("g",{});
+el("text",{x:60,y:84,"font-size":46,"font-weight":800},hdr,"InfraWatch");
+el("text",{x:322,y:84,"font-size":40,"font-weight":400,class:"muted"},hdr,"· three-tier app on Azure");
+// legend
+const leg=[["request",C.blue],["response",C.green],["metrics write",C.orange],["blocked by NSG",C.red],["admin / SSH",C.cyan]];
+let lx=62;
+leg.forEach(([n,c])=>{
+  el("circle",{cx:lx,cy:128,r:7,fill:c},hdr);
+  el("text",{x:lx+16,y:134,"font-size":16,class:"mono muted"},hdr,n);
+  lx+=16+n.length*9.6+34;
+});
+el("text",{x:1860,y:84,"text-anchor":"end","font-size":16,class:"mono muted"},hdr,"rg-infrawatch-dev-cin");
+
+/* ---------------------------------------------------------- caption --- */
+const cap=el("g",{});
+el("rect",{x:60,y:905,width:1800,height:132,rx:18,fill:"#0D1322",stroke:"#222C44","stroke-width":1.5},cap);
+const capNum=el("text",{x:96,y:975,"font-size":44,"font-weight":800,style:"fill:#5B9DFF"},cap,"");
+const capTitle=el("text",{x:160,y:962,"font-size":32,"font-weight":700},cap,"");
+const capSub=el("text",{x:160,y:1000,"font-size":21,class:"muted"},cap,"");
+const dots=[];
+for(let i=0;i<8;i++){dots.push(el("circle",{cx:1608+i*30,cy:1000,r:7,fill:"#2A3450"},cap));}
+
+const STAGES=[
+ {t0:0,  t1:4.4, n:"",  title:"InfraWatch on Azure",sub:"Three tiers, two zones, locked down with NSGs. Here is how a request really travels."},
+ {t0:4.4,t1:12,  n:"1", title:"The browser reaches the Public IP through Azure's Internet Gateway",sub:"In Azure the internet gateway is built in: no IGW to create. Standard Public LB listens on :80.",hl:["users","igw","publb"]},
+ {t0:12, t1:20,  n:"2", title:"nsg-web checks the packet at the subnet edge",sub:"Only TCP 80 from the Internet and the load balancer probe are allowed in. Everything else is denied.",hl:["publb","snetWeb","web1","web2"],nsg:"web",rowsAt:[[13.5,0],[16.2,1]]},
+ {t0:20, t1:28,  n:"3", title:"NGINX forwards /api/ to the Internal Load Balancer",sub:"Private IP only. nsg-app lets in the web subnet on :4000 and nothing else. The ILB picks a healthy app VM.",hl:["web1","ilb","snetApp","app2"],nsg:"app",rowsAt:[[21.6,0]]},
+ {t0:28, t1:36,  n:"4", title:"Flask queries MySQL over a private link (TLS)",sub:"nsg-db only accepts TCP 3306 from the app subnet. The database has no public endpoint.",hl:["app2","mysql","snetDb"],nsg:"db",rowsAt:[[29.8,0]]},
+ {t0:36, t1:44,  n:"5", title:"The answer travels back to the browser",sub:"MySQL → app VM → Internal LB → NGINX → Public LB → user. The dashboard shows live fleet data.",hl:["mysql","app2","ilb","web1","publb","users"]},
+ {t0:44, t1:52,  n:"6", title:"Every app VM writes its own metrics every 15 seconds",sub:"CPU, memory, disk and load go into MySQL. A Scale Set with 2 VMs shows up as 2 servers.",hl:["app1","app2","mysql"],nsg:"db",rowsAt:[[45.6,0]]},
+ {t0:52, t1:62,  n:"7", title:"Everything else is denied: least privilege in action",sub:"The internet cannot reach :3306, and even the web tier cannot talk to the database directly.",hl:["snetWeb","snetDb"],nsg:"db",rowsAt:[[59.9,1]],nsgSwap:[[52,"web",3,55.4],[56,"db",1,59.8]]},
+ {t0:62, t1:72,  n:"8", title:"Admins use Bastion. VMs get updates through a NAT Gateway",sub:"No VM has a public IP. SSH goes through Azure Bastion. NAT is outbound only: apt and git work, inbound is impossible.",hl:["admin","bastion","nat","web2","app2"],nsg:"web",rowsAt:[[65.4,2]]},
+ {t0:72, t1:80,  n:"",  title:"InfraWatch · built and deployed on Azure",sub:"Python · Flask · NGINX · MySQL · VM Scale Sets · Load Balancers · NSG · Bastion · NAT Gateway",hl:[]}
+];
+
+/* ---------------------------------------------------------- render --- */
+function stageAt(t){for(let i=STAGES.length-1;i>=0;i--)if(t>=STAGES[i].t0)return i;return 0;}
+function fadeWin(t,a,b,f=0.5){return clamp((t-a)/f)*clamp((b-t)/f);}
+
+window.TOTAL=80;
+window.render=function(t){
+  /* appear */
+  for(const id in nodes){
+    const n=nodes[id];
+    if(id==="demoPath"){n.g.setAttribute("opacity",fadeWin(t,52,60.5,0.6)*1);continue;}
+    n.g.setAttribute("opacity",clamp((t-n.appear)/0.7));
+  }
+  const si=stageAt(t),S=STAGES[si];
+  /* highlight glow */
+  const hlAlpha={};
+  STAGES.forEach(st=>{(st.hl||[]).forEach(id=>{hlAlpha[id]=Math.max(hlAlpha[id]||0,fadeWin(t,st.t0,st.t1,0.5));});});
+  for(const id in nodes){
+    const a=hlAlpha[id]||0;
+    nodes[id].glowEls.forEach(e=>e.setAttribute("opacity",(a*0.85).toFixed(3)));
+  }
+  /* NSG panel */
+  let nsgKey=S.nsg||null,swap=null;
+  if(S.nsgSwap){S.nsgSwap.forEach(s=>{if(t>=s[0])swap=s;});if(swap)nsgKey=swap[1];}
+  const pa=nsgKey?clamp((t-S.t0)/0.5)*clamp((S.t1-t)/0.5):0;
+  panel.setAttribute("opacity",pa.toFixed(3));
+  if(nsgKey){
+    const d=NSG[nsgKey];
+    pTitle.textContent=d.title;
+    let active=-1;
+    if(S.rowsAt)S.rowsAt.forEach(r=>{if(t>=r[0])active=r[1];});
+    if(swap&&S.nsgSwap){active=(t>=swap[3])?swap[2]:-1;}
+    // denied stage: highlight deny row after the matching stamp
+    for(let i=0;i<4;i++){
+      const row=d.rows[i]||["",""],pr=pRows[i];
+      pr.ic.textContent=row[0]==="ok"?"✔":row[0]==="no"?"✖":"";
+      pr.ic.setAttribute("fill",row[0]==="ok"?C.green:C.red);
+      pr.ic.style.fill=row[0]==="ok"?C.green:C.red;
+      pr.tx.textContent=row[1];
+      pr.tx.style.fill=(i===active)?"#FFFFFF":"#9AA6BD";
+      pr.bg.setAttribute("fill",i===active?(row[0]==="no"?"rgba(248,113,113,0.16)":"rgba(74,222,128,0.13)"):"none");
+      pr.bg.setAttribute("stroke",i===active?(row[0]==="no"?C.red:C.green):"none");
+    }
+  }
+  /* gates flash */
+  for(const k in gates){
+    const g=gates[k];let f=0,col=C.green;
+    g.list.forEach(ev=>{
+      const dt=t-ev.t;
+      let v=0;
+      if(dt>=-0.15&&dt<0)v=1+dt/0.15*0.0; // ramp
+      if(dt>=0&&dt<1.0)v=1-dt/1.0;
+      if(dt>=-0.15&&dt<0)v=(dt+0.15)/0.15;
+      if(v>f){f=v;col=ev.color;}
+    });
+    g.halo.setAttribute("stroke",col);
+    g.halo.setAttribute("opacity",(f*0.95).toFixed(3));
+    g.shape.setAttribute("transform",`translate(${g.x},${g.y}) scale(${(1.25+0.35*f).toFixed(3)})`);
+  }
+  /* packets */
+  P.forEach(o=>{
+    if(t<o.t0||t>o.t1+(o.stopAtEnd?1.0:0)){o.g.setAttribute("opacity",0);return;}
+    let p=clamp((t-o.t0)/(o.t1-o.t0));
+    const [x,y]=posAt(o.path,o.info,p);
+    let op=1;
+    if(o.stopAtEnd){ if(t>o.t1)op=clamp(1-(t-o.t1)/0.5); }
+    else op=clamp((t-o.t0)/0.25)*clamp((o.t1-t)/0.25+0.0001)*1;
+    o.g.setAttribute("opacity",clamp(op).toFixed(3));
+    o.g.setAttribute("transform",`translate(${x.toFixed(1)},${y.toFixed(1)})`);
+    // label above, keep inside canvas
+    o.lab.setAttribute("opacity",1);
+  });
+  /* stamps */
+  stamps.forEach(s=>{
+    const dt=t-s.t0;
+    const a=dt<0?0:clamp(dt/0.2)*clamp((2.4-dt)/0.5);
+    s.g.setAttribute("opacity",a.toFixed(3));
+  });
+  /* caption */
+  const ca=clamp((t-S.t0)/0.45)*(S.t1>=79.9?1:clamp((S.t1-t)/0.3));
+  capNum.textContent=S.n?S.n+" ·":"";
+  capTitle.setAttribute("x",S.n?160:96);
+  capSub.setAttribute("x",S.n?160:96);
+  capTitle.textContent=S.title;
+  capSub.textContent=S.sub;
+  [capNum,capTitle,capSub].forEach(e=>e.setAttribute("opacity",ca.toFixed(3)));
+  const sn=S.n?parseInt(S.n):0;
+  dots.forEach((d,i)=>d.setAttribute("fill",i+1===sn?C.blue:(i+1<sn?"#44527A":"#2A3450")));
+  /* header fade-in */
+  hdr.setAttribute("opacity",clamp(t/0.8));
+  cap.setAttribute("opacity",clamp((t-0.4)/0.8));
+};
+window.render(0);
+window.__ready=true;
+})();
+</script>
+
+<script>
+/* autoplay loop for the standalone page (the video was rendered frame by frame from the same render(t)) */
+(function(){
+  if(/[?&]capture/.test(location.search))return;
+  var s=performance.now(),SPEED=1.5;
+  function fit(){var k=Math.min(innerWidth/1920,innerHeight/1080);var v=document.getElementById("s");v.style.width="1920px";v.style.height="1080px";v.style.transformOrigin="0 0";v.style.transform="scale("+k+")";}
+  addEventListener("resize",fit);fit();
+  (function loop(){window.render(((performance.now()-s)/1000*SPEED)%window.TOTAL);requestAnimationFrame(loop);})();
+})();
+</script>
+</body>
+</html>
